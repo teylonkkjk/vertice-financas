@@ -1,0 +1,458 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum AccountType {
+  CHECKING
+  SAVINGS
+  CASH
+  DIGITAL
+  INVESTMENT
+  OTHER
+}
+
+enum CategoryType {
+  INCOME
+  EXPENSE
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER_OUT
+  TRANSFER_IN
+  CARD_PAYMENT
+}
+
+enum TransactionStatus {
+  PENDING
+  PAID
+  RECEIVED
+  OVERDUE
+  CANCELLED
+}
+
+enum PaymentMethod {
+  PIX
+  DEBIT
+  CREDIT_CARD
+  BOLETO
+  CASH
+  TRANSFER
+  OTHER
+}
+
+enum RecurrenceFrequency {
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+  QUARTERLY
+  SEMIANNUAL
+  YEARLY
+}
+
+enum StatementStatus {
+  OPEN
+  CLOSED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+}
+
+enum InvestmentType {
+  FIXED_INCOME
+  CDB
+  TESOURO_DIRETO
+  FUND
+  STOCK
+  FII
+  CRYPTO
+  OTHER
+}
+
+enum GoalStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+}
+
+enum DebtStatus {
+  ACTIVE
+  PAID_OFF
+  RENEGOTIATED
+}
+
+enum NotificationType {
+  BILL_DUE_SOON
+  BILL_OVERDUE
+  BUDGET_THRESHOLD
+  GOAL_REACHED
+  NEW_TRANSACTION
+  CARD_STATEMENT_DUE
+  INCOME_EXPECTED
+  SYSTEM_SECURITY
+}
+
+model User {
+  id                String    @id @default(cuid())
+  name              String
+  email             String    @unique
+  passwordHash      String
+  avatarUrl         String?
+  currency          String    @default("BRL")
+  locale            String    @default("pt-BR")
+  dateFormat        String    @default("DD/MM/YYYY")
+  timezone          String    @default("America/Fortaleza")
+  theme             String    @default("system")
+  notificationPrefs Json      @default("{\"billDueDays\":3,\"budgetAlerts\":true,\"emailAlerts\":false}")
+  reportPrefs       Json      @default("{\"defaultPeriod\":\"month\"}")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  accounts      Account[]
+  categories    Category[]
+  transactions  Transaction[]
+  creditCards   CreditCard[]
+  budgets       Budget[]
+  investments   Investment[]
+  goals         Goal[]
+  debts         Debt[]
+  notifications Notification[]
+  importBatches ImportBatch[]
+  auditLogs     AuditLog[]
+}
+
+model Account {
+  id                  String      @id @default(cuid())
+  userId              String
+  name                String
+  institution         String?
+  type                AccountType
+  initialBalanceCents BigInt      @default(0)
+  currentBalanceCents BigInt      @default(0)
+  color               String      @default("#0F172A")
+  icon                String      @default("wallet")
+  isArchived          Boolean     @default(false)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId, isArchived])
+}
+
+model Category {
+  id        String       @id @default(cuid())
+  userId    String
+  name      String
+  type      CategoryType
+  color     String       @default("#64748B")
+  icon      String       @default("tag")
+  isSystem  Boolean      @default(false)
+  createdAt DateTime     @default(now())
+
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions        Transaction[]
+  creditCardPurchases CreditCardPurchase[]
+  budgets             Budget[]
+
+  @@unique([userId, name, type])
+  @@index([userId, type])
+}
+
+model Transaction {
+  id                  String               @id @default(cuid())
+  userId              String
+  accountId           String
+  categoryId          String?
+  description         String
+  amountCents         BigInt
+  type                TransactionType
+  status              TransactionStatus    @default(PENDING)
+  paymentMethod       PaymentMethod        @default(PIX)
+  occurredAt          DateTime
+  dueDate             DateTime?
+  paidAt              DateTime?
+  notes               String?
+  attachmentKey       String?
+  isRecurring         Boolean              @default(false)
+  recurrenceFrequency RecurrenceFrequency?
+  recurrenceGroupId   String?
+  installmentGroupId  String?
+  installmentNumber   Int?
+  installmentTotal    Int?
+  transferGroupId     String?
+  statementId         String?
+  importBatchId       String?
+  idempotencyKey      String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account     Account              @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  category    Category?            @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  statement   CreditCardStatement? @relation(fields: [statementId], references: [id], onDelete: SetNull)
+  importBatch ImportBatch?         @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, occurredAt])
+  @@index([userId, dueDate, status])
+  @@index([userId, accountId])
+  @@index([transferGroupId])
+  @@index([installmentGroupId])
+}
+
+model CreditCard {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  institution String
+  brand       String
+  color       String   @default("#1E293B")
+  limitCents  BigInt
+  closingDay  Int
+  dueDay      Int
+  isArchived  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user       User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  statements CreditCardStatement[]
+  purchases  CreditCardPurchase[]
+
+  @@index([userId, isArchived])
+}
+
+model CreditCardStatement {
+  id             String          @id @default(cuid())
+  creditCardId   String
+  referenceYear  Int
+  referenceMonth Int
+  closingDate    DateTime
+  dueDate        DateTime
+  totalCents     BigInt          @default(0)
+  paidCents      BigInt          @default(0)
+  status         StatementStatus @default(OPEN)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  creditCard   CreditCard              @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  installments CreditCardInstallment[]
+  payments     Transaction[]
+
+  @@unique([creditCardId, referenceYear, referenceMonth])
+  @@index([creditCardId, status])
+}
+
+model CreditCardPurchase {
+  id                String   @id @default(cuid())
+  creditCardId      String
+  categoryId        String?
+  description       String
+  totalAmountCents  BigInt
+  installmentsCount Int      @default(1)
+  purchasedAt       DateTime
+  notes             String?
+  createdAt         DateTime @default(now())
+
+  creditCard   CreditCard              @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  category     Category?               @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  installments CreditCardInstallment[]
+
+  @@index([creditCardId, purchasedAt])
+}
+
+model CreditCardInstallment {
+  id                String   @id @default(cuid())
+  purchaseId        String
+  statementId       String
+  installmentNumber Int
+  amountCents       BigInt
+  createdAt         DateTime @default(now())
+
+  purchase  CreditCardPurchase  @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  statement CreditCardStatement @relation(fields: [statementId], references: [id], onDelete: Restrict)
+
+  @@unique([purchaseId, installmentNumber])
+  @@index([statementId])
+}
+
+model Budget {
+  id         String   @id @default(cuid())
+  userId     String
+  categoryId String
+  year       Int
+  month      Int
+  limitCents BigInt
+  alerted50  Boolean  @default(false)
+  alerted75  Boolean  @default(false)
+  alerted90  Boolean  @default(false)
+  alerted100 Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, categoryId, year, month])
+  @@index([userId, year, month])
+}
+
+model Investment {
+  id                 String         @id @default(cuid())
+  userId             String
+  name               String
+  type               InvestmentType
+  institution        String
+  investedCents      BigInt
+  currentValueCents  BigInt
+  quantity           Decimal        @default(1) @db.Decimal(18, 8)
+  appliedAt          DateTime
+  reportedYieldBps   Int?
+  notes              String?
+  lastManualUpdateAt DateTime       @default(now())
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  user          User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contributions InvestmentContribution[]
+
+  @@index([userId, type])
+}
+
+model InvestmentContribution {
+  id           String   @id @default(cuid())
+  investmentId String
+  amountCents  BigInt
+  quantity     Decimal  @default(0) @db.Decimal(18, 8)
+  occurredAt   DateTime
+  notes        String?
+  createdAt    DateTime @default(now())
+
+  investment Investment @relation(fields: [investmentId], references: [id], onDelete: Cascade)
+
+  @@index([investmentId, occurredAt])
+}
+
+model Goal {
+  id           String     @id @default(cuid())
+  userId       String
+  name         String
+  description  String?
+  category     String
+  targetCents  BigInt
+  currentCents BigInt     @default(0)
+  deadline     DateTime?
+  status       GoalStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contributions GoalContribution[]
+
+  @@index([userId, status])
+}
+
+model GoalContribution {
+  id          String   @id @default(cuid())
+  goalId      String
+  amountCents BigInt
+  occurredAt  DateTime @default(now())
+  notes       String?
+
+  goal Goal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, occurredAt])
+}
+
+model Debt {
+  id                     String     @id @default(cuid())
+  userId                 String
+  name                   String
+  creditor               String
+  originalAmountCents    BigInt
+  remainingBalanceCents  BigInt
+  monthlyInterestRateBps Int        @default(0)
+  totalInstallments      Int
+  installmentAmountCents BigInt
+  firstDueDate           DateTime
+  status                 DebtStatus @default(ACTIVE)
+  notes                  String?
+  createdAt              DateTime   @default(now())
+  updatedAt              DateTime   @updatedAt
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments DebtPayment[]
+
+  @@index([userId, status])
+}
+
+model DebtPayment {
+  id                String   @id @default(cuid())
+  debtId            String
+  installmentNumber Int?
+  amountCents       BigInt
+  principalCents    BigInt
+  interestCents     BigInt
+  paidAt            DateTime
+  notes             String?
+
+  debt Debt @relation(fields: [debtId], references: [id], onDelete: Cascade)
+
+  @@index([debtId, paidAt])
+}
+
+model Notification {
+  id         String           @id @default(cuid())
+  userId     String
+  type       NotificationType
+  title      String
+  message    String
+  isRead     Boolean          @default(false)
+  entityType String?
+  entityId   String?
+  createdAt  DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model ImportBatch {
+  id           String   @id @default(cuid())
+  userId       String
+  fileName     String
+  fileType     String
+  totalRows    Int
+  importedRows Int
+  skippedRows  Int
+  createdAt    DateTime @default(now())
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
